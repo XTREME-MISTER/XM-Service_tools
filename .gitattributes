@@ -1,0 +1,10 @@
+# Text files are stored and checked out with LF on every platform: the
+# scripts and sources run or are built on the MiSTer (Linux), where CRLF
+# line endings break them (e.g. "bash\r: bad interpreter").
+* text=auto eol=lf
+
+# Binaries
+*.gz binary
+*.zip binary
+*.hex binary
+*.bin binary

@@ -85,9 +85,11 @@ install_release() {
         [ -f "$f" ] && sed -i 's/\r$//' "$f"
     done
     chmod +x "$script_dir"/*.sh 2>/dev/null
-    for f in xmsl mbc MiSTerScriptLauncher; do
+    for f in xmsl mbc; do
         [ -f "$script_dir/$f" ] && chmod +x "$script_dir/$f"
     done
+    # MiSTerScriptLauncher ya no se usa (launch_update_all.sh no lo necesita)
+    rm -f "$script_dir/MiSTerScriptLauncher"
     return 0
 }
 
