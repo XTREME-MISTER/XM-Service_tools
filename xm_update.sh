@@ -1,84 +1,121 @@
 #!/bin/bash
+# Actualiza XM-Service_tools en /media/fat/xmsl desde la última release de GitHub
+# y reinicia el servicio xmsl. Lo lanza la app (Linux Settings > Update).
 
-# GitHub repository details
 repo_owner="XTREME-MISTER"
 repo_name="XM-Service_tools"
-
-# Function to fetch the latest release information
-get_latest_release() {
-    local api_url="https://api.github.com/repos/$repo_owner/$repo_name/releases/latest"
-    local release_info=$(wget -qO- "$api_url")
-    echo "$release_info"
-}
-
-# Function to download and unzip the latest release
-download_and_unzip_release() {
-    local release_name=$1
-    local zip_url="https://github.com/$repo_owner/$repo_name/releases/download/$release_name/$release_name.zip"
-
-    # Create a temporary directory to download and extract the release
-    temp_dir=$(mktemp -d)
-    cd "$temp_dir"
-
-    # Download the release zip file
-    echo "Downloading release $release_name..."
-    wget -qN "$zip_url"
-
-    # Unzip the release
-    unzip -q "$release_name.zip"
-
-    rm "$release_name.zip"
-
-    # Move the contents to the script's directory
-    mv "$temp_dir"/* "$script_dir"
-
-    # Clean up temporary directory
-    rm -rf "$temp_dir"
-}
-
-
-# Get the process ID (PID) of xmsl
-pid=$(ps aux | grep '[x]msl' | awk '{print $1}')
-
-# Check if the process is running
-if [ -n "$pid" ]; then
-    # If it's running, kill the process
-    kill "$pid"
-    echo "Terminated xmsl process with PID $pid"
-fi
-
-# Get the script's directory
 script_dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+xmsl_bin="$script_dir/xmsl"
+xmsl_port="/dev/ttyACM0"
 
+# Descarga una URL a stdout o a un fichero ($2), con curl o wget
+fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        if [ -n "$2" ]; then curl -fsSL -o "$2" "$1"; else curl -fsSL "$1"; fi
+    else
+        if [ -n "$2" ]; then wget -qO "$2" "$1"; else wget -qO- "$1"; fi
+    fi
+}
 
-# Check for the latest release
-latest_release=$(get_latest_release)
-release_name=$(echo "$latest_release" | jq -r .tag_name)
+stop_xmsl() {
+    # pidof busca el nombre exacto del ejecutable: no coincide con este script
+    local pids
+    pids=$(pidof xmsl)
+    if [ -n "$pids" ]; then
+        kill $pids
+        echo "Terminated xmsl process(es): $pids"
+        sleep 1
+    fi
+}
 
-echo "Last release: $release_name"
+start_xmsl() {
+    if [ -z "$(pidof xmsl)" ]; then
+        "$xmsl_bin" "$xmsl_port" >/dev/null 2>&1 &
+        echo "xmsl started"
+    fi
+}
 
-if [ "$release_name" != "null" ]; then
-    # Check if a new release is available
-    if [ ! -f ".last_release" ] || [ "$(cat .last_release)" != "$release_name" ]; then
-        # Download and unzip the latest release
-        download_and_unzip_release "$release_name"
-        
-        cd "$script_dir"
-        touch .last_release
-        # Update the last release file
-        echo "$release_name" > .last_release
-        
-        echo "New release $release_name downloaded and extracted."
+# Devuelve el tag de la última release (sin depender de jq)
+get_latest_tag() {
+    fetch "https://api.github.com/repos/$repo_owner/$repo_name/releases/latest" \
+        | grep -m1 '"tag_name"' \
+        | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/'
+}
+
+# Descarga y descomprime la release en un temporal y, solo si todo va bien, la copia
+install_release() {
+    local tag=$1
+    local zip_url="https://github.com/$repo_owner/$repo_name/releases/download/$tag/$tag.zip"
+    local temp_dir
+    temp_dir=$(mktemp -d) || return 1
+
+    echo "Downloading release $tag..."
+    if ! fetch "$zip_url" "$temp_dir/release.zip"; then
+        echo "Error: download failed"
+        rm -rf "$temp_dir"
+        return 1
+    fi
+
+    mkdir "$temp_dir/files"
+    if ! unzip -qo "$temp_dir/release.zip" -d "$temp_dir/files"; then
+        echo "Error: unzip failed"
+        rm -rf "$temp_dir"
+        return 1
+    fi
+
+    # Si el zip trae una única carpeta raíz, usar su contenido
+    local src="$temp_dir/files"
+    local entries
+    entries=$(ls -A "$src")
+    if [ "$(echo "$entries" | wc -l)" -eq 1 ] && [ -d "$src/$entries" ]; then
+        src="$src/$entries"
+    fi
+
+    # Copia todo, incluidos ficheros ocultos y subcarpetas, sobrescribiendo
+    if ! cp -rf "$src/." "$script_dir/"; then
+        echo "Error: copy failed"
+        rm -rf "$temp_dir"
+        return 1
+    fi
+    rm -rf "$temp_dir"
+
+    # Quitar CR de los scripts (por si vienen con finales de línea de Windows)
+    # y dar permisos de ejecución
+    for f in "$script_dir"/*.sh; do
+        [ -f "$f" ] && sed -i 's/\r$//' "$f"
+    done
+    chmod +x "$script_dir"/*.sh 2>/dev/null
+    for f in xmsl mbc MiSTerScriptLauncher; do
+        [ -f "$script_dir/$f" ] && chmod +x "$script_dir/$f"
+    done
+    return 0
+}
+
+latest_tag=$(get_latest_tag)
+
+if [ -z "$latest_tag" ]; then
+    echo "Error: Unable to fetch release information."
+else
+    echo "Last release: $latest_tag"
+    current_tag=""
+    [ -f "$script_dir/.last_release" ] && current_tag=$(cat "$script_dir/.last_release")
+
+    if [ "$current_tag" != "$latest_tag" ]; then
+        # Parar xmsl antes de sobrescribir su binario
+        stop_xmsl
+        if install_release "$latest_tag"; then
+            echo "$latest_tag" > "$script_dir/.last_release"
+            echo "New release $latest_tag downloaded and extracted."
+        else
+            echo "Update failed, keeping current version."
+        fi
     else
         echo "No new release available."
     fi
-else
-    echo "Error: Unable to fetch release information."
 fi
 
-# Restart xmsl
-/media/fat/xmsl/xmsl /dev/ttyACM0 &>/dev/null &
+# Asegurar que xmsl queda corriendo (una sola instancia)
+start_xmsl
 
 echo "End update"
-
 exit 0
