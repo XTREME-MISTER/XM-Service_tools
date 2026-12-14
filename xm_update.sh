@@ -71,8 +71,19 @@ install_release() {
         src="$src/$entries"
     fi
 
-    # Copia todo, incluidos ficheros ocultos y subcarpetas, sobrescribiendo
-    if ! cp -rf "$src/." "$script_dir/"; then
+    # Copia todo, incluidos ficheros ocultos y subcarpetas. Cada fichero se
+    # escribe aparte y se renombra encima del antiguo: así es un inodo nuevo y
+    # lo que esté en marcha (este mismo script, xmsl) sigue leyendo su copia
+    # vieja en vez de un fichero a medio escribir.
+    if ! (
+        cd "$src" || exit 1
+        find . -type d | while read -r d; do
+            mkdir -p "$script_dir/$d" || exit 1
+        done || exit 1
+        find . -type f | while read -r f; do
+            cp -f "$f" "$script_dir/$f.new" && mv -f "$script_dir/$f.new" "$script_dir/$f" || exit 1
+        done
+    ); then
         echo "Error: copy failed"
         rm -rf "$temp_dir"
         return 1
@@ -93,6 +104,9 @@ install_release() {
     return 0
 }
 
+# Todo el cuerpo va entre llaves: bash lo lee completo antes de ejecutarlo,
+# así que aunque la actualización sustituya este fichero no lee líneas nuevas.
+{
 latest_tag=$(get_latest_tag)
 
 if [ -z "$latest_tag" ]; then
@@ -121,3 +135,4 @@ start_xmsl
 
 echo "End update"
 exit 0
+}
