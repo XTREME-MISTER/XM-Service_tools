@@ -8,6 +8,13 @@ script_dir="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 xmsl_bin="$script_dir/xmsl"
 xmsl_port="/dev/ttyACM0"
 
+# El curl del MiSTer no trae ruta de certificados por defecto: usar el
+# cacert.pem que instala el MiSTer (el mismo que usa Update All)
+ca_file="/etc/ssl/certs/cacert.pem"
+if [ -f "$ca_file" ]; then
+    export CURL_CA_BUNDLE="$ca_file" SSL_CERT_FILE="$ca_file"
+fi
+
 # Descarga una URL a stdout o a un fichero ($2), con curl o wget
 fetch() {
     if command -v curl >/dev/null 2>&1; then
